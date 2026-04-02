@@ -10,8 +10,9 @@
  * - Push API: Service Worker принимает push‑события и показывает уведомления.
  */
 
-const SHELL_CACHE = 'pwa-shell-v1';
-const RUNTIME_CACHE = 'pwa-runtime-v1';
+const SHELL_CACHE = 'pwa-shell-v2';
+const RUNTIME_CACHE = 'pwa-runtime-v2';
+const OFFLINE_CONTENT_FALLBACK = '/content/offline.html';
 
 // --- App Shell (precache) ---
 // Это «оболочка»: минимальный набор, чтобы приложение стартовало офлайн.
@@ -39,7 +40,8 @@ const SHELL_ASSETS = [
 const CONTENT_PAGES = [
   '/content/home.html',
   '/content/theory.html',
-  '/content/push.html'
+  '/content/push.html',
+  OFFLINE_CONTENT_FALLBACK
 ];
 
 self.addEventListener('install', (event) => {
@@ -126,6 +128,9 @@ async function networkFirst(request) {
     // Последний шанс — shell cache (если положили content в precache)
     const shellCached = await caches.match(request);
     if (shellCached) return shellCached;
+
+    const fallback = await caches.match(OFFLINE_CONTENT_FALLBACK);
+    if (fallback) return fallback;
 
     return new Response('Офлайн: контент недоступен и не найден в кеше.', {
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },

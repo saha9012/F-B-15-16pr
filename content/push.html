@@ -4,5 +4,10 @@
     <li>WebSocket (Socket.IO): открыть приложение в двух вкладках → событие TODO в одной вкладке должно «прилетать» в другую.</li>
     <li>Push API: подписаться на уведомления → отправить тестовый push с сервера.</li>
   </ol>
-  <p style="margin:10px 0 0; color:#6b7280;">Смотри TODO в <code>app.js</code> и <code>sw.js</code>, а также сервер: <code>server/src/server.js</code>.</p>
+  <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
+    <button id="pushSubscribeBtn" class="button button--primary button--small" type="button">Подписаться на Push</button>
+    <button id="pushTestBtn" class="button button--secondary button--small" type="button">Отправить test push</button>
+  </div>
+  <p id="pushStatus" style="margin:10px 0 0; color:#6b7280;">Смотри TODO в <code>app.js</code> и <code>sw.js</code>, а также сервер: <code>server/src/server.js</code>.</p>
+  <p id="wsStatus" style="margin:8px 0 0; color:#6b7280;">WebSocket: ожидание подключения...</p>
 </section>

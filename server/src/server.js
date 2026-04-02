@@ -86,6 +86,13 @@ app.post('/api/push/subscribe', (req, res) => {
   res.json({ ok: true, count: subscriptions.size, pushReady });
 });
 
+app.get('/api/push/public-key', (req, res) => {
+  if (!pushReady || !process.env.VAPID_PUBLIC_KEY) {
+    return res.status(400).json({ error: 'push_not_configured', message: 'Set VAPID keys in server/.env' });
+  }
+  res.json({ ok: true, publicKey: process.env.VAPID_PUBLIC_KEY });
+});
+
 /**
  * Практика 16: отправить тестовый push всем подписчикам
  *
@@ -115,18 +122,22 @@ app.post('/api/push/test', async (req, res) => {
   });
 
   let sent = 0;
+  let removed = 0;
   for (const raw of Array.from(subscriptions)) {
     const subscription = JSON.parse(raw);
     try {
       await sendNotification(subscription, payload);
       sent++;
     } catch (e) {
-      // TODO (студентам): при 410 удалять подписку
+      if (e.statusCode === 404 || e.statusCode === 410) {
+        subscriptions.delete(raw);
+        removed++;
+      }
       console.warn('[PUSH] send failed:', e.statusCode || '', e.body || e.message);
     }
   }
 
-  res.json({ ok: true, sent, total: subscriptions.size });
+  res.json({ ok: true, sent, total: subscriptions.size, removed });
 });
 
 // --- HTTPS server ---

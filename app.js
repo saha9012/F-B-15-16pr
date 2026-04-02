@@ -68,6 +68,9 @@ const planningQuotes = [
  * - объекту события, если браузер разрешил показать install-prompt.
  */
 let deferredInstallPrompt = null;
+let swRegistration = null;
+const clientId = crypto.randomUUID();
+let socket = null;
 
 // =========================================================
 // Работа с localStorage
@@ -248,6 +251,7 @@ function addTask(text) {
   tasks.unshift(newTask);
   saveTasks(tasks);
   renderTasks();
+  emitTodoEvent('task:added');
 }
 
 /**
@@ -267,6 +271,7 @@ function toggleTask(taskId) {
 
   saveTasks(updated);
   renderTasks();
+  emitTodoEvent('task:toggled');
 }
 
 /**
@@ -277,6 +282,7 @@ function deleteTask(taskId) {
   const updated = loadTasks().filter((task) => task.id !== taskId);
   saveTasks(updated);
   renderTasks();
+  emitTodoEvent('task:deleted');
 }
 
 /**
@@ -286,6 +292,7 @@ function clearCompletedTasks() {
   const updated = loadTasks().filter((task) => !task.completed);
   saveTasks(updated);
   renderTasks();
+  emitTodoEvent('task:clear_completed');
 }
 
 // =========================================================
@@ -386,6 +393,7 @@ function registerServiceWorker() {
   window.addEventListener('load', async () => {
     try {
       const registration = await navigator.serviceWorker.register('./sw.js');
+      swRegistration = registration;
       console.log('Service Worker зарегистрирован:', registration.scope);
 
       /**
@@ -467,6 +475,7 @@ function init() {
   showRandomQuote();
   renderTasks();
   registerServiceWorker();
+  initRealtime();
 }
 
 init();
@@ -486,6 +495,7 @@ async function loadPage(page) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const html = await res.text();
     contentViewEl.innerHTML = html;
+    setupPractice16Controls();
   } catch (e) {
     // Если сеть недоступна, fetch может упасть.
     // В ПР15 вы должны сделать так, чтобы Service Worker отдавал закешированный контент.
@@ -538,3 +548,140 @@ loadPage('home');
  *
  * При получении push события логика в sw.js (см. push event).
  */
+
+function initRealtime() {
+  if (typeof io !== 'function') {
+    console.warn('Socket.IO client не подключен.');
+    return;
+  }
+
+  socket = io();
+  socket.on('connect', () => {
+    updateWsStatus(`WebSocket: подключено (${socket.id})`);
+  });
+  socket.on('disconnect', () => {
+    updateWsStatus('WebSocket: отключено');
+  });
+  socket.on('todo:event', (payload) => {
+    if (!payload || payload.origin === clientId) {
+      return;
+    }
+    if (Array.isArray(payload.tasks)) {
+      saveTasks(payload.tasks);
+      renderTasks();
+    }
+    updateWsStatus(`WebSocket: получено событие ${payload.type || 'todo:event'}`);
+  });
+}
+
+function emitTodoEvent(type) {
+  if (!socket || !socket.connected) {
+    return;
+  }
+  socket.emit('todo:event', {
+    type,
+    origin: clientId,
+    tasks: loadTasks(),
+    ts: Date.now(),
+  });
+}
+
+function updateWsStatus(text) {
+  const wsStatusEl = document.getElementById('wsStatus');
+  if (wsStatusEl) {
+    wsStatusEl.textContent = text;
+  }
+}
+
+function updatePushStatus(text) {
+  const pushStatusEl = document.getElementById('pushStatus');
+  if (pushStatusEl) {
+    pushStatusEl.textContent = text;
+  }
+}
+
+function setupPractice16Controls() {
+  const subscribeBtn = document.getElementById('pushSubscribeBtn');
+  const testBtn = document.getElementById('pushTestBtn');
+
+  if (subscribeBtn) {
+    subscribeBtn.onclick = async () => {
+      try {
+        await subscribeToPush();
+      } catch (error) {
+        console.error(error);
+        updatePushStatus(`Ошибка подписки: ${error.message}`);
+      }
+    };
+  }
+
+  if (testBtn) {
+    testBtn.onclick = async () => {
+      try {
+        await sendTestPush();
+      } catch (error) {
+        console.error(error);
+        updatePushStatus(`Ошибка отправки push: ${error.message}`);
+      }
+    };
+  }
+
+  if (document.getElementById('wsStatus')) {
+    updateWsStatus(socket?.connected ? `WebSocket: подключено (${socket.id})` : 'WebSocket: не подключено');
+  }
+}
+
+async function subscribeToPush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    throw new Error('Push API не поддерживается в браузере.');
+  }
+
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    throw new Error('Разрешение на уведомления не выдано.');
+  }
+
+  const registration = swRegistration || (await navigator.serviceWorker.ready);
+  const keyRes = await fetch('/api/push/public-key');
+  if (!keyRes.ok) {
+    const data = await keyRes.json().catch(() => ({}));
+    throw new Error(data.message || 'Публичный VAPID ключ недоступен.');
+  }
+  const { publicKey } = await keyRes.json();
+
+  let subscription = await registration.pushManager.getSubscription();
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(publicKey),
+    });
+  }
+
+  const saveRes = await fetch('/api/push/subscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(subscription),
+  });
+  const result = await saveRes.json().catch(() => ({}));
+  if (!saveRes.ok) {
+    throw new Error(result.message || result.error || 'Не удалось сохранить подписку.');
+  }
+
+  updatePushStatus(`Push подписка сохранена. Подписок на сервере: ${result.count}.`);
+}
+
+async function sendTestPush() {
+  const res = await fetch('/api/push/test', { method: 'POST' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || data.error || 'Ошибка отправки push.');
+  }
+  updatePushStatus(`Push отправлен: ${data.sent}/${data.total}, удалено устаревших: ${data.removed || 0}.`);
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  return Uint8Array.from(rawData, (char) => char.charCodeAt(0));
+}
